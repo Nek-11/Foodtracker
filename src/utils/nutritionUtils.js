@@ -44,11 +44,15 @@ export function macroProgressColorStyle(value, goal, inProgress = false) {
   return `hsl(${Math.round(hue)}, 68%, 55%)`
 }
 
-export function formatDate(dateStr) {
-  const today = new Date().toISOString().slice(0, 10)
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
-  if (dateStr === today) return 'Today'
-  if (dateStr === yesterday) return 'Yesterday'
+/**
+ * @param {string} dateStr  - YYYY-MM-DD
+ * @param {string} todayKey - the user's current day, from getTodayKey(resetHour)
+ */
+export function formatDate(dateStr, todayKey) {
+  // Both parsed as UTC, so the difference is always whole days
+  const daysAgo = (Date.parse(todayKey) - Date.parse(dateStr)) / 86400000
+  if (daysAgo === 0) return 'Today'
+  if (daysAgo === 1) return 'Yesterday'
   const d = new Date(dateStr + 'T00:00:00')
   return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 }
