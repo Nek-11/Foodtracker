@@ -12,6 +12,9 @@ import { ApiError } from '../utils/apiError.js'
  */
 
 let recognition = null
+let silenceTimer = null
+
+const NOTHING_HEARD = "Didn't catch that. Try again, or use the mic on your keyboard."
 
 // ── Web Speech API ─────────────────────────────────────────────────────────────
 
@@ -25,7 +28,7 @@ export function isSpeechSupported() {
  *
  * @param {function} onTranscript - called with (transcript: string, isFinal: boolean)
  * @param {function} onError     - called with (errorMessage: string)
- * @returns {function} stop — call to stop listening
+ * @returns {function} stop — call to stop listening; pass true to not report silence
  */
 export function startListening(onTranscript, onError) {
   if (!isSpeechSupported()) {
@@ -34,12 +37,22 @@ export function startListening(onTranscript, onError) {
   }
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+  clearTimeout(silenceTimer)
   recognition = new SpeechRecognition()
-  recognition.lang = 'en-US'
+  recognition.lang = navigator.language || 'en-US'
   recognition.continuous = true
   recognition.interimResults = true
 
+  // iPhone home-screen apps can fail without any error, so silence is reported too
+  let settled = false
+  const reportSilence = () => {
+    if (settled) return
+    settled = true
+    onError(NOTHING_HEARD)
+  }
+
   recognition.onresult = (event) => {
+    settled = true
     let interim = ''
     let final = ''
     for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -57,19 +70,25 @@ export function startListening(onTranscript, onError) {
   recognition.onerror = (event) => {
     const messages = {
       'not-allowed': 'Microphone permission denied.',
-      'no-speech': 'No speech detected. Try again.',
       'network': 'Network error during transcription.',
     }
-    onError(messages[event.error] || `Speech error: ${event.error}`)
+    const known = messages[event.error]
+    if (!known) return reportSilence()
+    settled = true
+    onError(known)
   }
 
   recognition.onend = () => {
     recognition = null
+    reportSilence()
   }
 
   recognition.start()
 
-  return () => {
+  return (quiet = false) => {
+    if (quiet) settled = true
+    // 'end' may never fire if recognition didn't really start
+    else silenceTimer = setTimeout(reportSilence, 1500)
     if (recognition) {
       recognition.stop()
       recognition = null
