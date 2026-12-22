@@ -6,7 +6,7 @@ import {
   Tooltip, ReferenceLine, BarChart, Bar, Cell
 } from 'recharts'
 import { getDailyTotals, getLast7DaysTotals, getGoals, getMeals, getMealsByDate, getSettings, getTodayKey, setDayExcluded, getDateKey } from '../services/storage.js'
-import { fmt, pct, progressBgColor, formatDate, MACRO_LABELS, getMealTypes, CATEGORY_STYLES, macroProgressColorStyle } from '../utils/nutritionUtils.js'
+import { fmt, pct, progressBgColor, MACRO_LABELS, getMealTypes, CATEGORY_STYLES, macroProgressColorStyle } from '../utils/nutritionUtils.js'
 import { EyeOff, Eye } from 'lucide-react'
 import PullToRefresh from './PullToRefresh.jsx'
 
@@ -60,7 +60,7 @@ export default function Dashboard({ refreshKey, onRefresh }) {
     const week = raw7.map(({ date, totals: t, excluded }) => {
       const effectivelyExcluded = excluded || t.calories === 0
       return {
-        day: formatDate(date) === 'Today'
+        day: date === getTodayKey(settings.resetHour ?? 2)
           ? 'Today'
           : new Date(date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' }),
         calories: effectivelyExcluded ? 0 : fmt(t.calories),
@@ -193,10 +193,7 @@ export default function Dashboard({ refreshKey, onRefresh }) {
               onClick={() => dateInputRef.current?.showPicker?.()}
               className="text-sm font-medium text-pine-700 dark:text-cream-300 hover:text-pine-500 dark:hover:text-pine-200 transition-colors py-1 px-2 rounded-lg hover:bg-cream-100 dark:hover:bg-pine-800"
             >
-              {selectedDate === today
-                ? new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
-                : new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
-              }
+              {new Date(selectedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
             </button>
             <input
               ref={dateInputRef}

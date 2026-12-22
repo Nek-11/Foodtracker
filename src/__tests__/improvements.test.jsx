@@ -150,6 +150,21 @@ describe('repeat meals', () => {
   })
 })
 
+describe('day labels just after midnight', () => {
+  afterEach(() => vi.useRealTimers())
+
+  // Local times, so this holds in any time zone (run with TZ=Europe/Paris to hit the old bug)
+  it.each([
+    [0, 30, 'Today'],     // before the 2am reset: still the previous day
+    [2, 30, 'Yesterday'], // after it: a new day has started
+  ])('at %i:%i an evening meal is under %s', (h, m, label) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 6, 15, h, m) })
+    saveMeal(meal({ timestamp: new Date(2026, 6, 14, 20, 0).toISOString() }))
+    render(<History refreshKey={0} />)
+    expect(screen.getByText(label)).toBeInTheDocument()
+  })
+})
+
 describe('History', () => {
   it('updates the estimate from tapped answers', async () => {
     saveMeal(meal({ analysis: analysis(400, question) }))

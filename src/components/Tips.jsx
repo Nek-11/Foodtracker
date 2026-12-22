@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Lightbulb, PlusCircle, MinusCircle, Repeat2, Calendar } from 'lucide-react'
-import { getMealsByDate, getSettings, getTips } from '../services/storage.js'
+import { getMealsByDate, getSettings, getTips, getTodayKey } from '../services/storage.js'
 import { generateTips, getYesterdayKey } from '../services/tipsService.js'
 import { formatDate } from '../utils/nutritionUtils.js'
 import { friendlyError } from '../utils/errorMessages.js'
@@ -17,7 +17,7 @@ export default function Tips({ refreshKey }) {
   const [error,    setError]    = useState(null)
 
   const yesterdayKey   = useMemo(() => getYesterdayKey(), [])
-  const yesterdayLabel = useMemo(() => formatDate(yesterdayKey), [yesterdayKey])
+  const yesterdayLabel = useMemo(() => formatDate(yesterdayKey, getTodayKey(getSettings().resetHour ?? 2)), [yesterdayKey])
 
   const tryLoad = useCallback(async (force = false) => {
     if (!force) {
@@ -56,7 +56,7 @@ export default function Tips({ refreshKey }) {
           <h1 className="text-xl font-bold text-pine-900 dark:text-pine-100 font-display">Tips</h1>
         </div>
         <p className="text-sm text-pine-500 dark:text-pine-400 mt-0.5">
-          Based on {yesterdayLabel === 'Today' ? 'yesterday' : yesterdayLabel}
+          Based on {yesterdayLabel === 'Yesterday' ? 'yesterday' : yesterdayLabel}
         </p>
       </div>
 

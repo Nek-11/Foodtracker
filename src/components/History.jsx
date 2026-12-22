@@ -6,7 +6,7 @@ import {
   Mic, MicOff, ChevronLeft, Repeat2,
 } from 'lucide-react'
 import { hapticLight, hapticSuccess, hapticError } from '../utils/haptics.js'
-import { getMeals, deleteMeal, saveMeal, updateMeal, getPendingData, getSettings, repeatMeal } from '../services/storage.js'
+import { getMeals, deleteMeal, saveMeal, updateMeal, getPendingData, getSettings, getTodayKey, repeatMeal } from '../services/storage.js'
 import { processMeal } from '../services/mealRunner.js'
 import {
   fmt, formatDate, formatTime, MACRO_LABELS,
@@ -61,6 +61,7 @@ export default function History({ refreshKey, onRefresh }) {
   const settings   = getSettings()
   const resetHour  = settings.resetHour ?? 2
   const timeSlots  = settings.mealTimeSlots
+  const todayKey   = getTodayKey(resetHour)
 
   function refresh() { setMeals(getMeals()) }
   useEffect(() => { refresh() }, [refreshKey])
@@ -355,7 +356,7 @@ export default function History({ refreshKey, onRefresh }) {
                 isDropTarget ? 'bg-pine-100 dark:bg-pine-700/40 ring-2 ring-pine-400' : ''
               }`}
             >
-              <h2 className="text-sm font-semibold text-cream-600 dark:text-pine-400 pointer-events-none">{formatDate(date)}</h2>
+              <h2 className="text-sm font-semibold text-cream-600 dark:text-pine-400 pointer-events-none">{formatDate(date, todayKey)}</h2>
               <span className="text-xs text-cream-400 dark:text-pine-500 pointer-events-none">
                 {fmt(dateMeals.reduce((s, m) => s + (m.analysis?.totals?.calories || 0), 0))} kcal
               </span>
@@ -393,7 +394,7 @@ export default function History({ refreshKey, onRefresh }) {
             className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl text-sm font-medium text-pine-600 dark:text-pine-300 bg-cream-50 dark:bg-pine-900 border border-cream-200 dark:border-pine-800 active:bg-cream-100 dark:active:bg-pine-800 transition-colors"
           >
             <ChevronLeft size={14} />
-            Show {allGroups[visibleDaysCount] ? formatDate(allGroups[visibleDaysCount][0]) : 'older day'}
+            Show {allGroups[visibleDaysCount] ? formatDate(allGroups[visibleDaysCount][0], todayKey) : 'older day'}
           </button>
         </div>
       )}
@@ -406,7 +407,7 @@ export default function History({ refreshKey, onRefresh }) {
         >
           {drag.meal.customName || drag.meal.analysis?.mealSummary || drag.meal.note || 'Meal'}
           <div className="text-[10px] font-normal opacity-80 mt-0.5">
-            {drag.hoveredDate ? `Drop on ${formatDate(drag.hoveredDate)}` : 'Drag onto a day…'}
+            {drag.hoveredDate ? `Drop on ${formatDate(drag.hoveredDate, todayKey)}` : 'Drag onto a day…'}
           </div>
         </div>,
         document.body
