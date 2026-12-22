@@ -1,4 +1,6 @@
-import { SYSTEM_PROMPT, MERGE_SYSTEM_PROMPT } from './claude.js'
+import { SYSTEM_PROMPT } from './claude.js'
+import { ApiError } from '../utils/apiError.js'
+import { describePreviousItems } from '../utils/nutritionUtils.js'
 
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions'
 
@@ -62,16 +64,14 @@ async function callOpenAI({ apiKey, model, reasoningEffort, messages }) {
     },
     body: JSON.stringify({
       model,
-      // reasoning_effort is only supported by o-series models (o1, o3, o4-mini, etc.)
-      ...(model.startsWith('o') ? { reasoning_effort: reasoningEffort } : {}),
+      reasoning_effort: reasoningEffort,
       response_format: { type: 'json_object' },
       messages,
     }),
   })
 
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(err?.error?.message || `OpenAI API error ${response.status}`)
+    throw await ApiError.fromResponse(response, 'OpenAI API')
   }
 
   const data = await response.json()
@@ -92,9 +92,7 @@ export async function analyzeMeal({ apiKey, model, reasoningEffort, foodImage, l
 }
 
 export async function reanalyzeMeal({ apiKey, model, reasoningEffort, foodImage, labelImage, note, previousAnalysis }) {
-  const prevItems = (previousAnalysis.items || [])
-    .map(i => `  - ${i.name}: ${i.calories} kcal, ${i.proteinG}g protein, ${i.carbsG}g carbs, ${i.fatG}g fat`)
-    .join('\n')
+  const prevItems = describePreviousItems(previousAnalysis.items)
 
   const prevQuestions = (previousAnalysis.questions || [])
     .map(q => (typeof q === 'string' ? q : q.text))
@@ -114,53 +112,4 @@ Please re-analyze incorporating this new information and return updated JSON.`
 
   const messages = buildMessages(foodImage, labelImage, clarificationNote)
   return callOpenAI({ apiKey, model, reasoningEffort, messages })
-}
-
-export async function mergeAnalyses({ apiKey, model, results, foodImage }) {
-  const numbered = results
-    .map((r, i) => `Run ${i + 1}: ${JSON.stringify(r)}`)
-    .join('\n\n')
-
-  const userContent = []
-  if (foodImage) {
-    userContent.push({ type: 'image_url', image_url: { url: foodImage } })
-  }
-  userContent.push({
-    type: 'text',
-    text: `Here are ${results.length} food analysis results to merge:\n\n${numbered}\n\nMerge these into one result following the rules in your instructions.`,
-  })
-
-  const messages = [
-    { role: 'system', content: MERGE_SYSTEM_PROMPT },
-    { role: 'user', content: userContent },
-  ]
-
-  const response = await fetch(OPENAI_API_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      response_format: { type: 'json_object' },
-      messages,
-    }),
-  })
-
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(err?.error?.message || `OpenAI merge error ${response.status}`)
-  }
-
-  const data = await response.json()
-  const raw = data.choices?.[0]?.message?.content?.trim() ?? ''
-  const cleaned = raw.replace(/^```(?:json)?\n?/, '').replace(/\n?```$/, '').trim()
-
-  try {
-    return JSON.parse(cleaned)
-  } catch {
-    // Merge failed — fall back to first result
-    return results[0]
-  }
 }

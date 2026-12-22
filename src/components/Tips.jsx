@@ -3,6 +3,7 @@ import { Lightbulb, PlusCircle, MinusCircle, Repeat2, Calendar } from 'lucide-re
 import { getMealsByDate, getSettings, getTips } from '../services/storage.js'
 import { generateTips, getYesterdayKey } from '../services/tipsService.js'
 import { formatDate } from '../utils/nutritionUtils.js'
+import { friendlyError } from '../utils/errorMessages.js'
 
 const TYPE_CONFIG = {
   ADD:     { label: '+ Add',     bg: 'bg-emerald-100 dark:bg-emerald-900/30', text: 'text-emerald-700 dark:text-emerald-400', Icon: PlusCircle  },
@@ -39,7 +40,7 @@ export default function Tips({ refreshKey }) {
       setTipsData(result || { daily: [], weeklyInsight: null })
       setStatus('done')
     } catch (err) {
-      setError(err.message || 'Could not generate tips')
+      setError(friendlyError(err))
       setStatus('error')
     }
   }, [yesterdayKey])

@@ -3,19 +3,19 @@ import { createPortal } from 'react-dom'
 import {
   ClipboardList, ChevronDown, ChevronUp, Trash2, RefreshCw,
   Pencil, Check, X, AlertTriangle, Loader, Search, SlidersHorizontal,
-  Mic, MicOff, ChevronLeft,
+  Mic, MicOff, ChevronLeft, Repeat2,
 } from 'lucide-react'
 import { hapticLight, hapticSuccess, hapticError } from '../utils/haptics.js'
-import { friendlyError } from '../utils/errorMessages.js'
-import { getMeals, deleteMeal, saveMeal, updateMeal, getPendingData, clearPendingData, getSettings } from '../services/storage.js'
-import { analyzeMeal, reanalyzeMeal, markInFlight, unmarkInFlight } from '../services/analyzer.js'
+import { getMeals, deleteMeal, saveMeal, updateMeal, getPendingData, getSettings, repeatMeal } from '../services/storage.js'
+import { processMeal } from '../services/mealRunner.js'
 import {
   fmt, formatDate, formatTime, MACRO_LABELS,
-  getMealCategory, getMealTypes, CATEGORY_STYLES, ALL_MEAL_TYPES,
+  getMealTypes, CATEGORY_STYLES, ALL_MEAL_TYPES,
+  applyItemWeights, getOpenQuestions, mealName,
 } from '../utils/nutritionUtils.js'
 import {
   startListening, isSpeechSupported,
-  startMediaRecording, transcribeWithWhisper, isMediaRecordingSupported,
+  startMediaRecording, transcribeAudio, isMediaRecordingSupported,
 } from '../services/speech.js'
 import PullToRefresh from './PullToRefresh.jsx'
 function getDateKeyLocal(isoTimestamp, resetHour) {
@@ -76,44 +76,13 @@ export default function History({ refreshKey, onRefresh }) {
     return () => clearInterval(interval)
   }, [meals])
 
-  async function handleRetry(meal) {
-    const pending = getPendingData(meal.id)
-    // Pending data means we have the original image + note — do a fresh analyze.
-    // Otherwise, if a previous analysis exists (e.g. reanalyze failed), retry that.
-    const canFreshAnalyze = !!pending
-    const canReanalyze    = !!meal.analysis
-    if (!canFreshAnalyze && !canReanalyze) return
-
+  async function runAnalysis(id) {
     hapticLight()
-    markInFlight(meal.id)
-    updateMeal(meal.id, { status: 'analyzing', errorMessage: null })
+    const run = processMeal(id)
     refresh()
-    try {
-      if (canFreshAnalyze) {
-        const analysis = await analyzeMeal({
-          foodImage:  pending.foodImage  || null,
-          labelImage: pending.labelImage || null,
-          note:       pending.note       || '',
-        })
-        updateMeal(meal.id, { analysis, status: 'done' })
-        clearPendingData(meal.id)
-      } else {
-        const contextNote = [meal.userNotes, meal.note].filter(Boolean).join('\n')
-        const analysis = await reanalyzeMeal({
-          foodImage:        null,
-          labelImage:       null,
-          note:             contextNote,
-          previousAnalysis: meal.analysis,
-        })
-        updateMeal(meal.id, { analysis: { ...analysis, flagged: false }, status: 'done' })
-      }
-      hapticSuccess()
-    } catch (err) {
-      hapticError()
-      updateMeal(meal.id, { status: 'error', errorMessage: friendlyError(err) })
-    } finally {
-      unmarkInFlight(meal.id)
-    }
+    const status = await run
+    if (status === 'done') hapticSuccess()
+    else hapticError()
     refresh()
     if (onRefresh) onRefresh()
   }
@@ -140,47 +109,35 @@ export default function History({ refreshKey, onRefresh }) {
     if (onRefresh) onRefresh()
   }
 
-  async function handleReanalyze(meal, overrideNote = null) {
-    const pending = getPendingData(meal.id)
-    // Always include all available context: new override + saved notes + original log note
-    const contextNote = [overrideNote, meal.userNotes, meal.note].filter(Boolean).join('\n')
-    hapticLight()
-    markInFlight(meal.id)
-    updateMeal(meal.id, { status: 'analyzing', errorMessage: null })
+  function handleAnswer(meal, answers) {
+    updateMeal(meal.id, { userNotes: [meal.userNotes, ...answers].filter(Boolean).join('\n') })
+    runAnalysis(meal.id)
+  }
+
+  function handleSkipQuestions(meal) {
+    updateMeal(meal.id, { analysis: { ...meal.analysis, flagged: false } })
     refresh()
-    try {
-      const analysis = await reanalyzeMeal({
-        foodImage:        pending?.foodImage  || null,
-        labelImage:       pending?.labelImage || null,
-        note:             contextNote,
-        previousAnalysis: meal.analysis,
-      })
-      hapticSuccess()
-      // Force flagged=false after explicit re-analysis — user has acknowledged the uncertainty
-      updateMeal(meal.id, { analysis: { ...analysis, flagged: false }, status: 'done' })
-    } catch (err) {
-      hapticError()
-      updateMeal(meal.id, { status: 'error', errorMessage: friendlyError(err) })
-    } finally {
-      unmarkInFlight(meal.id)
-    }
+  }
+
+  function handleRepeat(meal) {
+    repeatMeal(meal)
+    hapticSuccess()
+    setExpanded(null)
     refresh()
     if (onRefresh) onRefresh()
   }
 
-  function handleSaveEdit(meal, { customName, mealTypes, note, timestamp, shouldReanalyze }) {
+  function handleSaveEdit(meal, { customName, mealTypes, note, timestamp, weights, shouldReanalyze }) {
     const updates = {
       customName:  customName || null,
       mealTypes:   mealTypes.length > 0 ? mealTypes : null,
       userNotes:   note || null,
     }
     if (timestamp && timestamp !== meal.timestamp) updates.timestamp = timestamp
+    if (weights && meal.analysis) updates.analysis = applyItemWeights(meal.analysis, weights)
     updateMeal(meal.id, updates)
     refresh()
-    if (shouldReanalyze && note.trim()) {
-      // Pass the updated meal object so reanalyze reads the new userNotes
-      handleReanalyze({ ...meal, userNotes: note }, note.trim())
-    }
+    if (shouldReanalyze && note.trim()) runAnalysis(meal.id)
     if (onRefresh) onRefresh()
   }
 
@@ -413,8 +370,10 @@ export default function History({ refreshKey, onRefresh }) {
                   isDragging={drag?.meal?.id === meal.id}
                   onToggle={() => setExpanded(expanded === meal.id ? null : meal.id)}
                   onDelete={() => handleDelete(meal.id)}
-                  onRetry={() => handleRetry(meal)}
-                  onReanalyze={(note) => handleReanalyze(meal, note)}
+                  onRetry={() => runAnalysis(meal.id)}
+                  onAnswer={(answers) => handleAnswer(meal, answers)}
+                  onSkipQuestions={() => handleSkipQuestions(meal)}
+                  onRepeat={() => handleRepeat(meal)}
                   onSaveEdit={(updates) => handleSaveEdit(meal, updates)}
                   onDragStart={handleDragStart}
                   onDragMove={handleDragMove}
@@ -472,7 +431,7 @@ export default function History({ refreshKey, onRefresh }) {
 
 // ── MealCard ──────────────────────────────────────────────────────────────────
 
-function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete, onRetry, onReanalyze, onSaveEdit, onDragStart, onDragMove, onDragEnd }) {
+function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete, onRetry, onAnswer, onSkipQuestions, onRepeat, onSaveEdit, onDragStart, onDragMove, onDragEnd }) {
   const { analysis, thumbnail, timestamp, note, status, errorMessage, userNotes, _isMock } = meal
 
   // Long-press drag detection. The button still toggles expansion on a quick
@@ -546,6 +505,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
   const [isNoteRecording,   setIsNoteRecording]    = useState(false)
   const [isNoteTranscribing,setIsNoteTranscribing] = useState(false)
   const [editDateTime,      setEditDateTime]       = useState('')
+  const [editWeights,       setEditWeights]        = useState([])
 
   const noteWhisperStopRef    = useRef(null)
   const noteStopListeningRef  = useRef(null)
@@ -566,7 +526,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
           setIsNoteTranscribing(true)
           try {
             const blob = await stopFn()
-            const text = await transcribeWithWhisper(blob, _openaiKey)
+            const text = await transcribeAudio(blob, _openaiKey)
             if (text) setEditNote(prev => (prev ? prev + ' ' : '') + text)
           } catch { /* silent */ } finally {
             setIsNoteTranscribing(false)
@@ -616,6 +576,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
     setEditTypes(meal.mealTypes || [])
     setEditNote(userNotes || '')
     setEditDateTime(toLocalDateTimeInputValue(timestamp))
+    setEditWeights((analysis?.items || []).map(i => fmt(i.estimatedWeightG) || ''))
     setIsEditing(true)
   }
 
@@ -632,6 +593,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
       mealTypes:       editTypes,
       note:            editNote.trim(),
       timestamp:       resolveTimestamp(),
+      weights:         editWeights,
       shouldReanalyze: false,
     })
     setIsEditing(false)
@@ -643,6 +605,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
       mealTypes:       editTypes,
       note:            editNote.trim(),
       timestamp:       resolveTimestamp(),
+      weights:         editWeights,
       shouldReanalyze: true,
     })
     setIsEditing(false)
@@ -663,7 +626,11 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
 
 
 
-  const displayName = meal.customName || analysis?.mealSummary || note || 'Unnamed meal'
+  const displayName = mealName(meal)
+
+  const questions = isAnalyzing ? [] : getOpenQuestions(analysis)
+  // Only nudge while the meal is fresh enough to remember
+  const showRefine = questions.length > 0 && Date.now() - new Date(timestamp).getTime() < 2 * 86400000
 
   return (
     <div className={`rounded-2xl overflow-hidden transition-all animate-fade-in ${
@@ -724,6 +691,11 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
                     {type}
                   </span>
                 ))}
+                {showRefine && (
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400">
+                    Refine
+                  </span>
+                )}
                 <p className="text-xs text-cream-500 dark:text-pine-400">
                   {formatTime(timestamp)}
                   {analysis && (
@@ -778,6 +750,10 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
             </div>
           )}
 
+          {questions.length > 0 && !isEditing && (
+            <MealQuestions questions={questions} onSubmit={onAnswer} onSkip={onSkipQuestions} />
+          )}
+
           {/* Nutrition */}
           {analysis && !isEditing && (
             <>
@@ -813,7 +789,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
 
           {/* Saved personal note */}
           {userNotes && !isEditing && (
-            <p className="text-xs text-pine-600 dark:text-pine-300 italic border-l-2 border-pine-300 dark:border-pine-600 pl-2">{userNotes}</p>
+            <p className="text-xs text-pine-600 dark:text-pine-300 italic whitespace-pre-line border-l-2 border-pine-300 dark:border-pine-600 pl-2">{userNotes}</p>
           )}
 
           {/* ── Edit mode ─────────────────────────────────────── */}
@@ -830,6 +806,30 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
                   className="w-full rounded-xl px-3 py-2 text-sm bg-cream-100 dark:bg-pine-800 border border-cream-200 dark:border-pine-700 text-pine-900 dark:text-cream-100 placeholder-cream-400 dark:placeholder-pine-500 outline-none focus:ring-2 focus:ring-pine-400"
                 />
               </div>
+
+              {/* Item weights */}
+              {analysis?.items?.some(i => i.estimatedWeightG > 0) && (
+                <div>
+                  <label className="text-xs font-medium text-cream-600 dark:text-pine-400 mb-1 block">Weights</label>
+                  <div className="space-y-1.5">
+                    {analysis.items.map((item, i) => item.estimatedWeightG > 0 && (
+                      <div key={i} className="flex items-center gap-2">
+                        <span className="flex-1 min-w-0 text-sm text-pine-700 dark:text-cream-300 break-words">{item.name}</span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min="1"
+                          aria-label={`${item.name} weight in grams`}
+                          value={editWeights[i] ?? ''}
+                          onChange={e => setEditWeights(prev => prev.map((w, j) => j === i ? e.target.value : w))}
+                          className="w-20 rounded-xl px-3 py-1.5 text-sm text-right bg-cream-100 dark:bg-pine-800 border border-cream-200 dark:border-pine-700 text-pine-900 dark:text-cream-100 outline-none focus:ring-2 focus:ring-pine-400"
+                        />
+                        <span className="text-xs text-cream-400 dark:text-pine-500">g</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Meal date / time */}
               <div>
@@ -929,6 +929,13 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
           ) : (
             /* ── View mode action buttons ─────────────────────── */
             <div className="flex gap-2">
+              {analysis && !isAnalyzing && (
+                <button
+                  onClick={onRepeat}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm whitespace-nowrap text-pine-600 dark:text-pine-300 font-medium bg-pine-50 dark:bg-pine-800/60 hover:bg-pine-100 dark:hover:bg-pine-800 border border-pine-200 dark:border-pine-700 transition-colors active:scale-[0.98]">
+                  <Repeat2 size={14} /> Log again
+                </button>
+              )}
               <button
                 onClick={openEdit}
                 className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm text-pine-600 dark:text-pine-300 font-medium bg-pine-50 dark:bg-pine-800/60 hover:bg-pine-100 dark:hover:bg-pine-800 border border-pine-200 dark:border-pine-700 transition-colors active:scale-[0.98]">
@@ -947,6 +954,58 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
   )
 }
 
+// ── Tap-to-answer questions ───────────────────────────────────────────────────
+
+function MealQuestions({ questions, onSubmit, onSkip }) {
+  const [answers, setAnswers] = useState({})
+  const answered = questions.filter(q => answers[q.text])
+
+  return (
+    <div className="space-y-3">
+      {questions.map(q => (
+        <div key={q.text}>
+          <p className="text-sm text-pine-800 dark:text-cream-200 mb-1.5">{q.text}</p>
+          <div className="flex gap-1.5 flex-wrap">
+            {q.options.map(option => {
+              const active = answers[q.text] === option
+              return (
+                <button
+                  key={option}
+                  aria-pressed={active}
+                  onClick={() => setAnswers(prev => ({ ...prev, [q.text]: active ? null : option }))}
+                  className={`text-xs font-medium px-3 py-1.5 rounded-full border transition-all active:scale-95 ${
+                    active
+                      ? 'bg-pine-500 dark:bg-pine-400 text-white dark:text-pine-950 border-transparent'
+                      : 'bg-cream-100 dark:bg-pine-800 text-pine-600 dark:text-pine-300 border-cream-200 dark:border-pine-700'
+                  }`}
+                >
+                  {option}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+      <div className="flex gap-2">
+        <button
+          onClick={onSkip}
+          className="px-3 py-2 rounded-xl text-xs font-medium text-cream-500 dark:text-pine-400 active:scale-95 transition-all"
+        >
+          Skip
+        </button>
+        {answered.length > 0 && (
+          <button
+            onClick={() => onSubmit(answered.map(q => `${q.text} ${answers[q.text]}`))}
+            className="flex-1 py-2 rounded-xl text-xs font-semibold bg-pine-500 dark:bg-pine-400 text-white dark:text-pine-950 active:scale-95 transition-all"
+          >
+            Update estimate
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /**
  * Format an ISO timestamp into the value a <input type="datetime-local"> expects
  * (YYYY-MM-DDTHH:mm, in local time).
@@ -957,9 +1016,3 @@ function toLocalDateTimeInputValue(iso) {
   const pad = n => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
-
-/**
- * Extract tap-options from old-format string questions like "Was it fried or baked?"
- * Fallback for meals analyzed before the structured question format.
- */
-

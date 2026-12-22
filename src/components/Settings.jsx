@@ -65,6 +65,7 @@ export default function Settings({ onRefresh }) {
 
   function handleSave() {
     saveSettings({
+      ...getSettings(), // keep what isn't edited here (theme, excluded days)
       provider,
       claudeApiKey:  claudeKey.trim(),
       openaiApiKey:  openaiKey.trim(),
@@ -121,7 +122,7 @@ export default function Settings({ onRefresh }) {
   const card  = 'mx-4 mt-4 rounded-2xl p-4 bg-cream-50 dark:bg-pine-900 border border-cream-200 dark:border-pine-800'
   const label = 'text-xs font-semibold uppercase tracking-wider text-cream-500 dark:text-pine-400 mb-3 block'
   const input = 'w-full rounded-xl px-4 py-3 text-sm font-mono bg-cream-200 dark:bg-pine-800 border border-cream-300 dark:border-pine-700 text-pine-900 dark:text-cream-100 placeholder-cream-400 dark:placeholder-pine-500 outline-none focus:ring-2 focus:ring-pine-400'
-  const timeInput = 'rounded-lg px-2 py-1.5 text-sm bg-cream-200 dark:bg-pine-800 border border-cream-300 dark:border-pine-700 text-pine-900 dark:text-cream-100 outline-none focus:ring-2 focus:ring-pine-400'
+  const timeInput = 'time-input flex-1 w-0 min-w-0 rounded-lg px-2 py-1.5 text-sm bg-cream-200 dark:bg-pine-800 border border-cream-300 dark:border-pine-700 text-pine-900 dark:text-cream-100 outline-none focus:ring-2 focus:ring-pine-400'
 
   return (
     <div className="flex flex-col h-full overflow-y-auto scroll-touch pb-8">
@@ -184,7 +185,7 @@ export default function Settings({ onRefresh }) {
         </div>
         {openaiKey && (
           <p className={`text-xs mt-2 ${openaiKey.startsWith('sk-') ? 'text-pine-500 dark:text-pine-300' : 'text-amber-600 dark:text-amber-400'}`}>
-            {openaiKey.startsWith('sk-') ? 'Key looks valid · also used for Whisper voice transcription' : 'Double-check key format'}
+            {openaiKey.startsWith('sk-') ? 'Key looks valid · also used for voice notes' : 'Double-check key format'}
           </p>
         )}
       </section>
@@ -201,7 +202,7 @@ export default function Settings({ onRefresh }) {
         <div className="space-y-3">
           {MEAL_SLOT_LABELS.map(({ key, label: lbl, hint }) => (
             <div key={key} className="flex items-center gap-2">
-              <div className="w-24 flex-shrink-0">
+              <div className="w-[4.5rem] flex-shrink-0">
                 <p className="text-sm font-medium text-pine-800 dark:text-cream-200">{lbl}</p>
                 <p className="text-[10px] text-cream-400 dark:text-pine-500">{hint}</p>
               </div>

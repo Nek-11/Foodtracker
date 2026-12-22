@@ -1,9 +1,12 @@
+import { TRANSCRIBE_MODEL } from './models.js'
+import { ApiError } from '../utils/apiError.js'
+
 /**
  * Speech-to-text abstraction.
  *
  * Two implementations:
  *  1. Browser Web Speech API (webkitSpeechRecognition) — real-time, no key needed
- *  2. OpenAI Whisper — record audio via MediaRecorder, then POST to Whisper API
+ *  2. OpenAI — record audio via MediaRecorder, then POST it for transcription
  *
  * LogScreen picks the right one based on whether an OpenAI key is configured.
  */
@@ -81,7 +84,7 @@ export function stopListening() {
   }
 }
 
-// ── OpenAI Whisper ─────────────────────────────────────────────────────────────
+// ── OpenAI transcription ─────────────────────────────────────────────────────────────
 
 export function isMediaRecordingSupported() {
   return (
@@ -136,14 +139,14 @@ export async function startMediaRecording(onError) {
 }
 
 /**
- * Send an audio Blob to OpenAI Whisper and return the transcript text.
+ * Send an audio Blob to OpenAI and return the transcript text.
  *
  * @param {Blob} audioBlob
  * @param {string} apiKey - OpenAI API key
  * @returns {Promise<string>} transcript
  */
-export async function transcribeWithWhisper(audioBlob, apiKey) {
-  // Determine file extension from MIME type so Whisper accepts the file
+export async function transcribeAudio(audioBlob, apiKey) {
+  // Determine file extension from MIME type so OpenAI accepts the file
   const mime = audioBlob.type || 'audio/webm'
   const ext = mime.includes('mp4') || mime.includes('m4a') ? 'm4a'
     : mime.includes('ogg') ? 'ogg'
@@ -151,7 +154,7 @@ export async function transcribeWithWhisper(audioBlob, apiKey) {
 
   const formData = new FormData()
   formData.append('file', new File([audioBlob], `recording.${ext}`, { type: mime }))
-  formData.append('model', 'whisper-1')
+  formData.append('model', TRANSCRIBE_MODEL)
 
   const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
@@ -160,8 +163,7 @@ export async function transcribeWithWhisper(audioBlob, apiKey) {
   })
 
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(err?.error?.message || `Whisper API error ${response.status}`)
+    throw await ApiError.fromResponse(response, 'Transcription')
   }
 
   const data = await response.json()

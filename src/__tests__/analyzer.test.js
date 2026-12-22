@@ -33,9 +33,6 @@ describe('analyzer habits context', () => {
     const { analyzeMeal } = await import('../services/analyzer.js')
     await analyzeMeal({ foodImage: null, labelImage: null, note: 'a cappuccino' })
 
-    // Now runs 3 analyses in parallel + 1 merge call = 4 total calls
-    expect(calls.length).toBeGreaterThanOrEqual(3)
-    // Habits should be present in all analysis calls (first 3)
     const userMsg = calls[0].body.messages[0].content
     const textContent = userMsg.find(c => c.type === 'text')?.text || ''
     expect(textContent).toContain('I always add sugar to coffee')
@@ -70,6 +67,48 @@ describe('analyzer habits context', () => {
     const textContent = calls[0].body.messages[0].content.find(c => c.type === 'text')?.text || ''
     expect(textContent).not.toContain('recurring habits')
     expect(textContent).not.toContain('Recurring habits')
+  })
+
+  const okAnalysis = JSON.stringify({ items: [], totals: {}, mealSummary: 'Test' })
+
+  it('sends valid Claude requests, three per photo', async () => {
+    saveSettings({ provider: 'claude', claudeApiKey: 'sk-ant-test' })
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      // Haiku thinks by default, so the text block is not always first
+      json: async () => ({ content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: okAnalysis }] }),
+    }))
+
+    const { analyzeMeal } = await import('../services/analyzer.js')
+    const result = await analyzeMeal({ foodImage: 'data:image/jpeg;base64,AAAA', note: 'a sandwich' })
+
+    expect(result.mealSummary).toBe('Test')
+    expect(fetch).toHaveBeenCalledTimes(3)
+    for (const [, opts] of fetch.mock.calls) {
+      const body = JSON.parse(opts.body)
+      expect(opts.headers['anthropic-dangerous-direct-browser-access']).toBe('true')
+      expect(body.model).toBe('claude-haiku-5-5')
+      expect(body.output_config).toEqual({ effort: 'low' })
+      expect(body.thinking).toBeUndefined()
+    }
+  })
+
+  it('sends valid OpenAI requests, one for text only', async () => {
+    saveSettings({ provider: 'openai', openaiApiKey: 'sk-test' })
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: okAnalysis } }] }),
+    }))
+
+    const { analyzeMeal } = await import('../services/analyzer.js')
+    await analyzeMeal({ note: 'a sandwich' })
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    for (const [, opts] of fetch.mock.calls) {
+      const body = JSON.parse(opts.body)
+      expect(body.model).toBe('gpt-6.1-terra')
+      expect(body.reasoning_effort).toBe('low')
+    }
   })
 
   it('throws NoApiKeyError when no API key', async () => {

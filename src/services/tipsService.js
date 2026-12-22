@@ -1,9 +1,10 @@
 import { getSettings, getMealsByDate, getLast7DaysTotals, getGoals, getTips, saveTips, getTodayKey } from './storage.js'
+import { claudeHeaders, CLAUDE_MAX_TOKENS } from './claude.js'
+import { CLAUDE_MODEL, OPENAI_MODEL, REASONING_EFFORT } from './models.js'
+import { ApiError } from '../utils/apiError.js'
 
 const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages'
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions'
-const CLAUDE_MODEL   = 'claude-sonnet-4-6'
-const OPENAI_MODEL   = 'gpt-5-mini'
 
 const TIPS_SYSTEM_PROMPT = `You are a nutrition coach analyzing a food diary. Return valid JSON ONLY — no markdown, no explanation outside the JSON.
 
@@ -90,23 +91,18 @@ function buildUserMessage(yesterdayKey, meals, goals, weekHistory) {
 async function callClaude(apiKey, userMessage) {
   const response = await fetch(CLAUDE_API_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-calls': 'true',
-    },
+    headers: claudeHeaders(apiKey),
     body: JSON.stringify({
       model: CLAUDE_MODEL,
-      max_tokens: 1000,
+      max_tokens: CLAUDE_MAX_TOKENS,
+      output_config: { effort: REASONING_EFFORT },
       system: TIPS_SYSTEM_PROMPT,
       messages: [{ role: 'user', content: userMessage }],
     }),
   })
 
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(err?.error?.message || `Claude API error ${response.status}`)
+    throw await ApiError.fromResponse(response, 'Claude API')
   }
 
   const data = await response.json()
@@ -125,6 +121,7 @@ async function callOpenAI(apiKey, userMessage) {
     },
     body: JSON.stringify({
       model: OPENAI_MODEL,
+      reasoning_effort: REASONING_EFFORT,
       response_format: { type: 'json_object' },
       messages: [
         { role: 'system', content: TIPS_SYSTEM_PROMPT },
@@ -134,8 +131,7 @@ async function callOpenAI(apiKey, userMessage) {
   })
 
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(err?.error?.message || `OpenAI API error ${response.status}`)
+    throw await ApiError.fromResponse(response, 'OpenAI API')
   }
 
   const data = await response.json()
