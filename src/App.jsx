@@ -5,10 +5,10 @@ import Dashboard   from './components/Dashboard.jsx'
 import History     from './components/History.jsx'
 import Settings    from './components/Settings.jsx'
 import Tips        from './components/Tips.jsx'
-import { getSettings, saveSettings, getMeals, updateMeal, cleanupOldThumbnails, getPendingData, clearPendingData } from './services/storage.js'
-import { analyzeMeal, isNetworkError, isInFlight, markInFlight, unmarkInFlight } from './services/analyzer.js'
+import { getSettings, saveSettings, getMeals, cleanupOldThumbnails } from './services/storage.js'
+import { isInFlight } from './services/analyzer.js'
+import { processMeal } from './services/mealRunner.js'
 import { generateTips } from './services/tipsService.js'
-import { friendlyError } from './utils/errorMessages.js'
 
 function getEffectiveDark(theme) {
   if (theme === 'dark') return true
@@ -66,7 +66,7 @@ export default function App() {
   // iOS suspends the JS context when the phone is locked or the PWA is
   // backgrounded, which kills any in-flight fetch. When the app comes back
   // into focus (or the network reconnects), pick up any meal that's still
-  // 'analyzing' or 'interrupted' and quietly retry it from its pending data.
+  // 'analyzing' or 'interrupted' and quietly retry it.
   useEffect(() => {
     let running = false
     async function resume() {
@@ -77,36 +77,12 @@ export default function App() {
         const meals = getMeals()
         for (const m of meals) {
           if (m.status !== 'analyzing' && m.status !== 'interrupted') continue
-          // Don't double-fire while the original LogScreen/History attempt is
-          // still awaiting in this JS context.
+          // Don't double-fire while another attempt is still awaiting
+          // in this JS context.
           if (isInFlight(m.id)) continue
-          const pending = getPendingData(m.id)
-          if (!pending) continue
-          markInFlight(m.id)
-          updateMeal(m.id, { status: 'analyzing', errorMessage: null })
+          const run = processMeal(m.id)
           setRefreshKey(k => k + 1)
-          try {
-            const analysis = await analyzeMeal({
-              foodImage:  pending.foodImage  || null,
-              labelImage: pending.labelImage || null,
-              note:       pending.note       || '',
-            })
-            updateMeal(m.id, { analysis, status: 'done' })
-            clearPendingData(m.id)
-          } catch (err) {
-            // Network blip → leave as 'interrupted' so we'll retry on next focus.
-            // Real error → mark as 'error' so the user sees it.
-            if (isNetworkError(err)) {
-              updateMeal(m.id, {
-                status: 'interrupted',
-                errorMessage: 'Paused — will resume when the connection is back.',
-              })
-            } else {
-              updateMeal(m.id, { status: 'error', errorMessage: friendlyError(err) })
-            }
-          } finally {
-            unmarkInFlight(m.id)
-          }
+          await run
           setRefreshKey(k => k + 1)
         }
       } finally {
@@ -187,7 +163,7 @@ export default function App() {
               activeTab === tab ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
             }`}
           >
-            {tab === 'log'       && <LogScreen  onMealSubmitted={handleMealSubmitted} />}
+            {tab === 'log'       && <LogScreen  refreshKey={refreshKey} onRefresh={handleRefresh} onMealSubmitted={handleMealSubmitted} />}
             {tab === 'dashboard' && <Dashboard  refreshKey={refreshKey} onRefresh={handleRefresh} />}
             {tab === 'history'   && <History    refreshKey={refreshKey} onRefresh={handleRefresh} />}
             {tab === 'tips'      && <Tips       refreshKey={refreshKey} />}

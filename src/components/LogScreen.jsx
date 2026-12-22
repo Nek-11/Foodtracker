@@ -1,19 +1,19 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import { v4 as uuidv4 } from 'uuid'
 import { Camera, Mic, MicOff, FileText, X, Sparkles, Loader, ScanBarcode } from 'lucide-react'
 import { compressImage, makeThumbnail } from '../utils/imageUtils.js'
-import { analyzeMeal, isNetworkError, markInFlight, unmarkInFlight } from '../services/analyzer.js'
-import { saveMeal, savePendingData, updateMeal, clearPendingData, getSettings } from '../services/storage.js'
+import { processMeal } from '../services/mealRunner.js'
+import { saveMeal, savePendingData, getSettings, getFrequentMeals, repeatMeal } from '../services/storage.js'
 import {
   startListening, isSpeechSupported,
-  startMediaRecording, transcribeWithWhisper, isMediaRecordingSupported,
+  startMediaRecording, transcribeAudio, isMediaRecordingSupported,
 } from '../services/speech.js'
 import { startBarcodeScanner, fetchProductFromBarcode, formatProductForAnalysis } from '../services/barcode.js'
 import { hapticSuccess, hapticError, hapticLight } from '../utils/haptics.js'
-import { friendlyError } from '../utils/errorMessages.js'
+import { fmt, mealName } from '../utils/nutritionUtils.js'
 
-export default function LogScreen({ onMealSubmitted }) {
+export default function LogScreen({ refreshKey, onRefresh, onMealSubmitted }) {
   const [foodImage,      setFoodImage]      = useState(null)
   const [labelImage,     setLabelImage]     = useState(null)
   const [thumbnail,      setThumbnail]      = useState(null)
@@ -39,6 +39,8 @@ export default function LogScreen({ onMealSubmitted }) {
   const noteRef           = useRef('')   // mirrors `note` for reads from async fns
 
   useEffect(() => { noteRef.current = note }, [note])
+
+  const frequentMeals = useMemo(() => getFrequentMeals(), [refreshKey])
 
   // Determine recording mode
   const settings    = getSettings()
@@ -152,7 +154,7 @@ export default function LogScreen({ onMealSubmitted }) {
           setIsTranscribing(true)
           try {
             const blob = await stopFn()
-            const text = await transcribeWithWhisper(blob, openaiKey)
+            const text = await transcribeAudio(blob, openaiKey)
             if (text) setNote(prev => (prev ? prev + ' ' : '') + text)
           } catch {
             setError('Transcription failed. Try again or type your note manually.')
@@ -217,7 +219,7 @@ export default function LogScreen({ onMealSubmitted }) {
       setIsTranscribing(true)
       try {
         const blob = await stopFn()
-        const text = await transcribeWithWhisper(blob, openaiKey)
+        const text = await transcribeAudio(blob, openaiKey)
         setIsTranscribing(false)
         const merged = [noteRef.current.trim(), (text || '').trim()].filter(Boolean).join(' ')
         if (text) setNote(merged)
@@ -279,36 +281,18 @@ export default function LogScreen({ onMealSubmitted }) {
     setIsLoading(false)
     onMealSubmitted()
 
-    markInFlight(mealId)
-    try {
-      const analysis = await analyzeMeal({
-        foodImage:  foodImage  || null,
-        labelImage: labelImage || null,
-        note:       fullNote,
-      })
-      updateMeal(mealId, { analysis, status: 'done' })
-      clearPendingData(mealId)
-    } catch (err) {
-      // Network failures are usually iOS suspending the page or a brief
-      // wifi drop — keep the meal in 'interrupted' so App.jsx can quietly
-      // resume the analysis the next time the app comes into focus.
-      if (isNetworkError(err)) {
-        updateMeal(mealId, {
-          status: 'interrupted',
-          errorMessage: 'Paused — will resume when the connection is back.',
-        })
-        // Nudge the auto-resume to pick this up immediately if we're online
-        // (the page may have just come back from suspend).
-        window.dispatchEvent(new Event('ft-resume-analyses'))
-      } else {
-        hapticError()
-        updateMeal(mealId, { status: 'error', errorMessage: friendlyError(err) })
-      }
-      // Pending data is preserved on failure so the user (or auto-resume)
-      // can retry with the original photo + note.
-    } finally {
-      unmarkInFlight(mealId)
-    }
+    const status = await processMeal(mealId, { foodImage, labelImage, note: fullNote })
+    if (status === 'error') hapticError()
+    // Nudge the auto-resume to pick this up immediately if we're online
+    // (the page may have just come back from suspend).
+    if (status === 'interrupted') window.dispatchEvent(new Event('ft-resume-analyses'))
+    onRefresh?.()
+  }
+
+  function handleRepeat(meal) {
+    repeatMeal(meal)
+    hapticSuccess()
+    onMealSubmitted()
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -461,7 +445,7 @@ export default function LogScreen({ onMealSubmitted }) {
           </div>
         ) : (
           <label htmlFor="food-input"
-            className="flex flex-col items-center justify-center gap-2.5 h-40 rounded-2xl border-2 border-dashed border-cream-300 dark:border-pine-700 bg-cream-50 dark:bg-pine-900 cursor-pointer active:border-pine-400 transition-colors"
+            className="flex flex-col items-center justify-center gap-2 h-28 rounded-2xl border-2 border-dashed border-cream-300 dark:border-pine-700 bg-cream-50 dark:bg-pine-900 cursor-pointer active:border-pine-400 transition-colors"
           >
             <div className="w-12 h-12 rounded-full bg-cream-200 dark:bg-pine-800 flex items-center justify-center">
               <Camera size={22} className="text-pine-400 dark:text-pine-300" />
@@ -536,7 +520,7 @@ export default function LogScreen({ onMealSubmitted }) {
             placeholder={foodImage
               ? 'e.g. "sauce was cream-based, large portion"'
               : 'e.g. "bowl of oatmeal with banana and almond milk"'}
-            rows={3}
+            rows={2}
             className="w-full rounded-xl px-3 py-2.5 text-sm bg-cream-100 dark:bg-pine-800 border border-cream-200 dark:border-pine-700 text-pine-900 dark:text-cream-100 placeholder-cream-400 dark:placeholder-pine-500 outline-none focus:ring-2 focus:ring-pine-400 resize-none"
           />
         </div>
@@ -553,6 +537,25 @@ export default function LogScreen({ onMealSubmitted }) {
           {isLoading ? 'Submitting…' : 'Log Meal'}
         </button>
       </div>
+
+      {/* One-tap repeat of frequent meals */}
+      {frequentMeals.length > 0 && (
+        <section className="mt-5">
+          <h2 className="mx-4 mb-2 text-xs font-semibold uppercase tracking-wider text-cream-500 dark:text-pine-400">Log again</h2>
+          <div className="flex gap-2 overflow-x-auto no-scrollbar px-4">
+            {frequentMeals.map(meal => (
+              <button
+                key={meal.id}
+                onClick={() => handleRepeat(meal)}
+                className="flex-shrink-0 max-w-[11rem] px-3 py-2 rounded-xl text-left bg-cream-50 dark:bg-pine-900 border border-cream-200 dark:border-pine-800 active:bg-cream-100 dark:active:bg-pine-800 transition-colors"
+              >
+                <p className="text-xs font-medium text-pine-700 dark:text-cream-200 truncate">{mealName(meal)}</p>
+                <p className="text-[11px] text-cream-500 dark:text-pine-400">{fmt(meal.analysis.totals?.calories)} kcal</p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   )
 }

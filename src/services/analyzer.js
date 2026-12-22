@@ -2,6 +2,7 @@ import { getSettings } from './storage.js'
 import * as claude from './claude.js'
 import * as openai from './openai.js'
 import { CLAUDE_MODEL, OPENAI_MODEL, REASONING_EFFORT } from './models.js'
+import { combineAnalyses } from '../utils/nutritionUtils.js'
 
 /** Thrown when no API key is configured — pending data is preserved so user can retry. */
 export class NoApiKeyError extends Error {
@@ -45,80 +46,17 @@ function appendHabits(note, settings) {
   return (note || '') + habitsContext
 }
 
-/**
- * Run a single analysis call (Claude or OpenAI).
- */
-async function runSingleAnalysis(provider, params) {
-  return provider === 'openai'
-    ? openai.analyzeMeal(params)
-    : claude.analyzeMeal(params)
-}
+// Photo estimates vary between runs, so take several and combine them.
+// Text-only meals are consistent enough for a single call.
+const PHOTO_RUNS = 3
 
-/**
- * Run a single re-analysis call (Claude or OpenAI).
- */
-async function runSingleReanalysis(provider, params) {
-  return provider === 'openai'
-    ? openai.reanalyzeMeal(params)
-    : claude.reanalyzeMeal(params)
-}
-
-/**
- * Merge multiple analysis results using a lightweight LLM call.
- * Falls back to results[0] if the merge call itself fails.
- */
-async function mergeResults(provider, { apiKey, model, reasoningEffort, foodImage }, results) {
-  if (results.length === 1) return results[0]
-  try {
-    return provider === 'openai'
-      ? await openai.mergeAnalyses({ apiKey, model, reasoningEffort, results, foodImage })
-      : await claude.mergeAnalyses({ apiKey, model, reasoningEffort, results, foodImage })
-  } catch {
-    // Merge failed — return first result as safe fallback
-    return results[0]
-  }
-}
-
-export async function analyzeMeal({ foodImage, labelImage, note }) {
+async function runAnalyses(method, { foodImage, labelImage, note, previousAnalysis }) {
   const settings = getSettings()
   const { provider, apiKey } = resolveParams(settings)
 
   if (!apiKey?.trim()) throw new NoApiKeyError()
 
-  const params = {
-    apiKey: apiKey.trim(),
-    model: provider === 'openai' ? OPENAI_MODEL : CLAUDE_MODEL,
-    reasoningEffort: REASONING_EFFORT,
-    foodImage,
-    labelImage,
-    note: appendHabits(note, settings),
-  }
-
-  // Run 3 analyses in parallel to reduce randomness
-  const settled = await Promise.allSettled([
-    runSingleAnalysis(provider, params),
-    runSingleAnalysis(provider, params),
-    runSingleAnalysis(provider, params),
-  ])
-
-  const successful = settled
-    .filter(r => r.status === 'fulfilled')
-    .map(r => r.value)
-
-  if (successful.length === 0) {
-    // All failed — throw the first error
-    throw settled[0].reason
-  }
-
-  return mergeResults(provider, params, successful)
-}
-
-export async function reanalyzeMeal({ foodImage, labelImage, note, previousAnalysis }) {
-  const settings = getSettings()
-  const { provider, apiKey } = resolveParams(settings)
-
-  if (!apiKey?.trim()) throw new NoApiKeyError()
-
+  const service = provider === 'openai' ? openai : claude
   const params = {
     apiKey: apiKey.trim(),
     model: provider === 'openai' ? OPENAI_MODEL : CLAUDE_MODEL,
@@ -129,20 +67,22 @@ export async function reanalyzeMeal({ foodImage, labelImage, note, previousAnaly
     previousAnalysis,
   }
 
-  // Run 3 re-analyses in parallel
-  const settled = await Promise.allSettled([
-    runSingleReanalysis(provider, params),
-    runSingleReanalysis(provider, params),
-    runSingleReanalysis(provider, params),
-  ])
+  const runs = foodImage || labelImage ? PHOTO_RUNS : 1
+  const settled = await Promise.allSettled(
+    Array.from({ length: runs }, () => service[method](params))
+  )
+  const successful = settled.filter(r => r.status === 'fulfilled').map(r => r.value)
 
-  const successful = settled
-    .filter(r => r.status === 'fulfilled')
-    .map(r => r.value)
+  // All failed — surface the first error
+  if (successful.length === 0) throw settled[0].reason
 
-  if (successful.length === 0) {
-    throw settled[0].reason
-  }
+  return combineAnalyses(successful)
+}
 
-  return mergeResults(provider, params, successful)
+export function analyzeMeal(params) {
+  return runAnalyses('analyzeMeal', params)
+}
+
+export function reanalyzeMeal(params) {
+  return runAnalyses('reanalyzeMeal', params)
 }

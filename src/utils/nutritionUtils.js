@@ -29,8 +29,10 @@ export function progressBgColor(value, goal) {
 
 // Smooth HSL gradient centered at 100% of goal, symmetric in both directions.
 // 70% → light yellow-green, 80% → green, 90–110% → emerald, then mirrors back to red.
-export function macroProgressColorStyle(value, goal) {
+// While the day is still in progress, being under goal is expected, so it stays neutral.
+export function macroProgressColorStyle(value, goal, inProgress = false) {
   if (!goal) return undefined
+  if (inProgress && value < goal * 0.9) return 'hsl(150, 10%, 55%)'
   const d = Math.abs((value / goal) * 100 - 100)
   let hue
   if (d <= 10)      hue = 145                              // 90–110%: emerald
@@ -149,3 +151,97 @@ export const MACRO_LABELS = [
   { key: 'sugarG',    label: 'Sugar',    unit: 'g',  color: '#fb923c' },
   { key: 'sodiumMg',  label: 'Sodium',   unit: 'mg', color: '#a78bfa' },
 ]
+
+// ── Analysis maths ────────────────────────────────────────────────────────────
+
+const NUTRIENT_KEYS = ['calories', 'proteinG', 'carbsG', 'sugarG', 'fatG', 'fiberG', 'sodiumMg']
+
+function sumItems(items) {
+  return Object.fromEntries(
+    NUTRIENT_KEYS.map(k => [k, Math.round(items.reduce((s, i) => s + (Number(i[k]) || 0), 0))])
+  )
+}
+
+function median(values) {
+  const v = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(v.length / 2)
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2
+}
+
+/**
+ * Combine several estimates of the same meal into one.
+ *
+ * Takes the median of each nutrient, so one outlier can't skew the result, and
+ * scales the items of the most typical run to match those totals.
+ */
+export function combineAnalyses(results) {
+  if (results.length === 1) return results[0]
+
+  const target = Object.fromEntries(
+    NUTRIENT_KEYS.map(k => [k, median(results.map(r => Number(r.totals?.[k]) || 0))])
+  )
+  const distance = r => Math.abs((Number(r.totals?.calories) || 0) - target.calories)
+  const typical = results.reduce((best, r) => (distance(r) < distance(best) ? r : best))
+
+  const rawItems = typical.items || []
+  const rawSums = sumItems(rawItems)
+  const items = rawItems.map(item => ({
+    ...item,
+    ...Object.fromEntries(NUTRIENT_KEYS.map(k => [
+      k, rawSums[k] ? Math.round((Number(item[k]) || 0) * target[k] / rawSums[k]) : 0,
+    ])),
+  }))
+
+  const asking = results.reduce((best, r) =>
+    ((r.questions?.length || 0) > (best.questions?.length || 0) ? r : best))
+  const confidence = ['low', 'medium', 'high'].find(c => results.some(r => r.confidence === c)) || 'medium'
+
+  return {
+    ...typical,
+    items,
+    totals: items.length ? sumItems(items) : sumItems([target]),
+    confidence,
+    flagged: !!asking.flagged,
+    questions: asking.questions || [],
+  }
+}
+
+/**
+ * Apply user-corrected item weights, scaling each item's nutrients to match.
+ *
+ * @param {object} analysis
+ * @param {Array<number|string>} weights - grams per item, by position; blank or invalid = unchanged
+ */
+export function applyItemWeights(analysis, weights) {
+  let changed = false
+  const items = (analysis.items || []).map((item, i) => {
+    const from = Number(item.estimatedWeightG)
+    const to   = Number(weights[i])
+    if (!(from > 0) || !(to > 0) || to === Math.round(from)) return item
+    changed = true
+    return {
+      ...item,
+      ...Object.fromEntries(NUTRIENT_KEYS.map(k => [k, Math.round((Number(item[k]) || 0) * to / from)])),
+      estimatedWeightG: to,
+      weightConfirmed: true,
+    }
+  })
+  return changed ? { ...analysis, items, totals: sumItems(items) } : analysis
+}
+
+/** List a previous estimate's items for a re-analysis prompt. */
+export function describePreviousItems(items = []) {
+  return items
+    .map(i => `  - ${i.name} (~${i.estimatedWeightG || '?'}g${i.weightConfirmed ? ', weight confirmed by the user — keep it' : ''}): ${i.calories} kcal, ${i.proteinG}g protein, ${i.carbsG}g carbs, ${i.fatG}g fat`)
+    .join('\n')
+}
+
+/** Questions the user can answer with a tap, if the estimate depends on them. */
+export function getOpenQuestions(analysis) {
+  if (!analysis?.flagged) return []
+  return (analysis.questions || []).filter(q => q?.text && q.options?.length)
+}
+
+export function mealName(meal) {
+  return meal.customName || meal.analysis?.mealSummary || meal.note || 'Unnamed meal'
+}

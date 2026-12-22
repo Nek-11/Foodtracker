@@ -282,7 +282,7 @@ export default function Dashboard({ refreshKey, onRefresh }) {
             const val   = totals[key] || 0
             const goal  = goals[key]  || 1
             const p     = Math.min(100, pct(val, goal))
-            const color = macroProgressColorStyle(val, goal)
+            const color = macroProgressColorStyle(val, goal, selectedDate === today)
             const over  = val > goal
             // When over goal, marker sits at the goal position within the filled bar
             const markerPct = over ? Math.round((goal / val) * 100) : 0

@@ -102,3 +102,8 @@ input[type="range"]::-webkit-slider-thumb {
   cursor: pointer;
   border: 2px solid rgba(255,255,255,0.2);
 }
+
+/* The picker icon would crop the time on narrow screens */
+.time-input::-webkit-calendar-picker-indicator {
+  display: none;
+}

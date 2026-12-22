@@ -1,6 +1,7 @@
 import { getSettings, getMealsByDate, getLast7DaysTotals, getGoals, getTips, saveTips, getTodayKey } from './storage.js'
 import { claudeHeaders, CLAUDE_MAX_TOKENS } from './claude.js'
 import { CLAUDE_MODEL, OPENAI_MODEL, REASONING_EFFORT } from './models.js'
+import { ApiError } from '../utils/apiError.js'
 
 const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages'
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions'
@@ -101,8 +102,7 @@ async function callClaude(apiKey, userMessage) {
   })
 
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(err?.error?.message || `Claude API error ${response.status}`)
+    throw await ApiError.fromResponse(response, 'Claude API')
   }
 
   const data = await response.json()
@@ -131,8 +131,7 @@ async function callOpenAI(apiKey, userMessage) {
   })
 
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(err?.error?.message || `OpenAI API error ${response.status}`)
+    throw await ApiError.fromResponse(response, 'OpenAI API')
   }
 
   const data = await response.json()

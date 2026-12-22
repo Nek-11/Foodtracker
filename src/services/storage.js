@@ -1,4 +1,5 @@
-import { DEFAULT_MEAL_SLOTS } from '../utils/nutritionUtils.js'
+import { v4 as uuidv4 } from 'uuid'
+import { DEFAULT_MEAL_SLOTS, mealName } from '../utils/nutritionUtils.js'
 
 const KEYS = {
   MEALS:    'ft_meals',
@@ -10,6 +11,9 @@ const KEYS = {
 
 // FIFO rolling window: when a new meal is added at this limit, the oldest is dropped.
 const MEAL_CAP = 800
+
+// Photos kept after a successful analysis, so corrections can still use them
+const KEPT_PHOTOS = 5
 
 // Number of days to keep thumbnails (today + yesterday = 2)
 const THUMBNAIL_DAYS = 2
@@ -85,11 +89,21 @@ export function cleanupOldThumbnails(resetHour = 2) {
 
 // ─── Internal write helper with QuotaExceededError recovery ──────────────────
 
+function isQuotaError(err) {
+  return err.name === 'QuotaExceededError' || err.code === 22
+}
+
 function writeMeals(meals) {
   try {
     localStorage.setItem(KEYS.MEALS, JSON.stringify(meals))
   } catch (err) {
-    if (err.name === 'QuotaExceededError' || err.code === 22) {
+    if (isQuotaError(err)) {
+      // Kept photos are a nice-to-have — free them first
+      dropKeptPhotos()
+      try {
+        localStorage.setItem(KEYS.MEALS, JSON.stringify(meals))
+        return
+      } catch { /* still full — free thumbnails too */ }
       // Strip thumbnails from old meals and retry once
       const settings = getSettings()
       const resetHour = settings.resetHour ?? 2
@@ -154,6 +168,47 @@ export function deleteMeal(id) {
   clearPendingData(id)
 }
 
+/**
+ * Log a past meal again as eaten now, reusing its analysis.
+ */
+export function repeatMeal(meal) {
+  return saveMeal({
+    id:           uuidv4(),
+    timestamp:    new Date().toISOString(),
+    thumbnail:    meal.thumbnail || null,
+    note:         meal.note || '',
+    analysis:     { ...meal.analysis, flagged: false },
+    status:       'done',
+    errorMessage: null,
+    userNotes:    meal.userNotes || null,
+    customName:   meal.customName || null,
+    // Breakfast/Lunch/Dinner depend on the new time; a drink stays a drink
+    mealTypes:    meal.mealTypes?.includes('Drink') ? ['Drink'] : null,
+  })
+}
+
+/**
+ * Meals worth offering for quick re-logging: most often logged in the last
+ * 30 days first, then most recent. One entry per name.
+ */
+export function getFrequentMeals(limit = 5) {
+  const since = Date.now() - 30 * 86400000
+  const byName = new Map()
+  getMeals()
+    .filter(m => m.status === 'done' && m.analysis && new Date(m.timestamp).getTime() >= since)
+    .sort((a, b) => b.timestamp.localeCompare(a.timestamp))
+    .forEach(meal => {
+      const key = mealName(meal).trim().toLowerCase()
+      const entry = byName.get(key)
+      if (entry) entry.count++
+      else byName.set(key, { meal, count: 1 })
+    })
+  return [...byName.values()]
+    .sort((a, b) => b.count - a.count) // stable: ties stay most recent first
+    .slice(0, limit)
+    .map(e => e.meal)
+}
+
 // ─── Pending data (image/note for retry after crash) ─────────────────────────
 
 function getPendingStore() {
@@ -167,7 +222,43 @@ function getPendingStore() {
 export function savePendingData(id, data) {
   const store = getPendingStore()
   store[id] = data
-  localStorage.setItem(KEYS.PENDING, JSON.stringify(store))
+  writePendingStore(store)
+}
+
+function writePendingStore(store) {
+  try {
+    localStorage.setItem(KEYS.PENDING, JSON.stringify(store))
+  } catch (err) {
+    if (!isQuotaError(err)) throw err
+    // Make room by dropping photos of meals that are already analyzed
+    const needed = Object.fromEntries(Object.entries(store).filter(([, d]) => !d.analyzed))
+    try {
+      localStorage.setItem(KEYS.PENDING, JSON.stringify(needed))
+    } catch {
+      // Still full — the analysis goes ahead, it just can't be resumed
+    }
+  }
+}
+
+function dropKeptPhotos() {
+  const store = getPendingStore()
+  const needed = Object.fromEntries(Object.entries(store).filter(([, d]) => !d.analyzed))
+  localStorage.setItem(KEYS.PENDING, JSON.stringify(needed))
+}
+
+/**
+ * Called once a meal is analyzed: keep its photos for later corrections,
+ * limited to the most recent few.
+ */
+export function keepPhotos(id) {
+  const store = getPendingStore()
+  const data = store[id]
+  if (!data) return
+  delete store[id]
+  if (data.foodImage || data.labelImage) store[id] = { ...data, analyzed: true } // re-added last = newest
+  const kept = Object.keys(store).filter(k => store[k].analyzed)
+  kept.slice(0, -KEPT_PHOTOS).forEach(k => delete store[k])
+  writePendingStore(store)
 }
 
 export function getPendingData(id) {

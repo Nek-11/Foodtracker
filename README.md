@@ -14,7 +14,7 @@ AI-powered food tracker that estimates calories and macros from a photo or voice
 ## Features
 
 - **AI analysis** via Claude or OpenAI — bring your own API key
-- **Voice notes** with Whisper transcription
+- **Voice notes** with automatic transcription
 - **Recurring habits** — tell it things like "I always cook with a bit of butter" and it applies them only when relevant
 - **Daily stats** with 7-day charts, macro tracking, and weekly insights
 - **Meal history** with search, filters, edit, and reanalysis
