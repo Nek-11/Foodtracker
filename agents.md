@@ -20,5 +20,5 @@ git push origin main
 
 - React + Vite, deployed as a GitHub Pages PWA
 - Tailwind CSS with a custom pine/cream palette
-- Claude (`claude-sonnet-4-6`) or OpenAI (`gpt-5-mini`) for meal analysis
+- Claude (`claude-haiku-5-5`) or OpenAI (`gpt-6.1-terra`) for meal analysis
 - All data stored in localStorage (no backend)

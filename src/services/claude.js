@@ -2,12 +2,17 @@ import { dataUrlToBase64, dataUrlToMediaType } from '../utils/imageUtils.js'
 
 const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages'
 
-// thinking budget → (budget_tokens, max_tokens)
-// max_tokens must exceed budget_tokens
-const THINKING_CONFIG = {
-  low:    { budget_tokens: 1024,  max_tokens: 5000  },
-  medium: { budget_tokens: 5000,  max_tokens: 12000 },
-  high:   { budget_tokens: 10000, max_tokens: 18000 },
+// Thinking tokens count toward max_tokens, so leave room beyond the JSON itself
+export const CLAUDE_MAX_TOKENS = 12000
+
+export function claudeHeaders(apiKey) {
+  return {
+    'Content-Type': 'application/json',
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+    // Without this exact header the API sends no CORS headers and browsers block the call
+    'anthropic-dangerous-direct-browser-access': 'true',
+  }
 }
 
 export const SYSTEM_PROMPT = `You are a precise nutrition analysis assistant. Your job is to analyze food images and/or text descriptions and return structured nutrition estimates.
@@ -152,30 +157,18 @@ function buildContent(foodImage, labelImage, note) {
   return content
 }
 
-async function callClaude({ apiKey, model, reasoningEffort, budgetTokens, maxTokens, content, useThinking = true }) {
-  const cfg = THINKING_CONFIG[reasoningEffort] ?? THINKING_CONFIG.medium
-  const budget_tokens = budgetTokens ?? cfg.budget_tokens
-  const max_tokens    = maxTokens    ?? cfg.max_tokens
-
+async function callClaude({ apiKey, model, reasoningEffort, content }) {
   const body = {
     model,
-    max_tokens,
+    max_tokens: CLAUDE_MAX_TOKENS,
+    output_config: { effort: reasoningEffort },
     system: SYSTEM_PROMPT,
     messages: [{ role: 'user', content }],
   }
 
-  if (useThinking) {
-    body.thinking = { type: 'adaptive' }
-  }
-
   const response = await fetch(CLAUDE_API_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-calls': 'true',
-    },
+    headers: claudeHeaders(apiKey),
     body: JSON.stringify(body),
   })
 
@@ -185,7 +178,7 @@ async function callClaude({ apiKey, model, reasoningEffort, budgetTokens, maxTok
   }
 
   const data = await response.json()
-  // With thinking enabled, content blocks include a 'thinking' block and a 'text' block
+  // Content blocks include a 'thinking' block and a 'text' block
   const textBlock = data.content?.find(b => b.type === 'text')
   const raw = textBlock?.text?.trim() ?? ''
 
@@ -198,12 +191,12 @@ async function callClaude({ apiKey, model, reasoningEffort, budgetTokens, maxTok
   }
 }
 
-export async function analyzeMeal({ apiKey, model, reasoningEffort, budgetTokens, maxTokens, foodImage, labelImage, note }) {
+export async function analyzeMeal({ apiKey, model, reasoningEffort, foodImage, labelImage, note }) {
   const content = buildContent(foodImage, labelImage, note)
-  return callClaude({ apiKey, model, reasoningEffort, budgetTokens, maxTokens, content })
+  return callClaude({ apiKey, model, reasoningEffort, content })
 }
 
-export async function reanalyzeMeal({ apiKey, model, reasoningEffort, budgetTokens, maxTokens, foodImage, labelImage, note, previousAnalysis }) {
+export async function reanalyzeMeal({ apiKey, model, reasoningEffort, foodImage, labelImage, note, previousAnalysis }) {
   const prevItems = (previousAnalysis.items || [])
     .map(i => `  - ${i.name}: ${i.calories} kcal, ${i.proteinG}g protein, ${i.carbsG}g carbs, ${i.fatG}g fat`)
     .join('\n')
@@ -225,10 +218,10 @@ User's additional context / corrections: "${note}"
 Please re-analyze incorporating this new information and return updated JSON.`
 
   const content = buildContent(foodImage, labelImage, clarificationNote)
-  return callClaude({ apiKey, model, reasoningEffort, budgetTokens, maxTokens, content })
+  return callClaude({ apiKey, model, reasoningEffort, content })
 }
 
-export async function mergeAnalyses({ apiKey, model, results, foodImage }) {
+export async function mergeAnalyses({ apiKey, model, reasoningEffort, results, foodImage }) {
   const numbered = results
     .map((r, i) => `Run ${i + 1}: ${JSON.stringify(r)}`)
     .join('\n\n')
@@ -253,15 +246,11 @@ export async function mergeAnalyses({ apiKey, model, results, foodImage }) {
 
   const response = await fetch(CLAUDE_API_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-calls': 'true',
-    },
+    headers: claudeHeaders(apiKey),
     body: JSON.stringify({
       model,
-      max_tokens: 4000,
+      max_tokens: CLAUDE_MAX_TOKENS,
+      output_config: { effort: reasoningEffort },
       system: MERGE_SYSTEM_PROMPT,
       messages: [{ role: 'user', content }],
     }),

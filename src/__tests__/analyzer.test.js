@@ -72,6 +72,48 @@ describe('analyzer habits context', () => {
     expect(textContent).not.toContain('Recurring habits')
   })
 
+  const okAnalysis = JSON.stringify({ items: [], totals: {}, mealSummary: 'Test' })
+
+  it('sends valid Claude requests for every analysis and merge call', async () => {
+    saveSettings({ provider: 'claude', claudeApiKey: 'sk-ant-test' })
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      // Haiku thinks by default, so the text block is not always first
+      json: async () => ({ content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: okAnalysis }] }),
+    }))
+
+    const { analyzeMeal } = await import('../services/analyzer.js')
+    const result = await analyzeMeal({ note: 'a sandwich' })
+
+    expect(result.mealSummary).toBe('Test')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    for (const [, opts] of fetch.mock.calls) {
+      const body = JSON.parse(opts.body)
+      expect(opts.headers['anthropic-dangerous-direct-browser-access']).toBe('true')
+      expect(body.model).toBe('claude-haiku-5-5')
+      expect(body.output_config).toEqual({ effort: 'low' })
+      expect(body.thinking).toBeUndefined()
+    }
+  })
+
+  it('sends valid OpenAI requests for every analysis and merge call', async () => {
+    saveSettings({ provider: 'openai', openaiApiKey: 'sk-test' })
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: okAnalysis } }] }),
+    }))
+
+    const { analyzeMeal } = await import('../services/analyzer.js')
+    await analyzeMeal({ note: 'a sandwich' })
+
+    expect(fetch).toHaveBeenCalledTimes(4)
+    for (const [, opts] of fetch.mock.calls) {
+      const body = JSON.parse(opts.body)
+      expect(body.model).toBe('gpt-6.1-terra')
+      expect(body.reasoning_effort).toBe('low')
+    }
+  })
+
   it('throws NoApiKeyError when no API key', async () => {
     saveSettings({ provider: 'claude', claudeApiKey: '' })
 

@@ -62,8 +62,7 @@ async function callOpenAI({ apiKey, model, reasoningEffort, messages }) {
     },
     body: JSON.stringify({
       model,
-      // reasoning_effort is only supported by o-series models (o1, o3, o4-mini, etc.)
-      ...(model.startsWith('o') ? { reasoning_effort: reasoningEffort } : {}),
+      reasoning_effort: reasoningEffort,
       response_format: { type: 'json_object' },
       messages,
     }),
@@ -116,7 +115,7 @@ Please re-analyze incorporating this new information and return updated JSON.`
   return callOpenAI({ apiKey, model, reasoningEffort, messages })
 }
 
-export async function mergeAnalyses({ apiKey, model, results, foodImage }) {
+export async function mergeAnalyses({ apiKey, model, reasoningEffort, results, foodImage }) {
   const numbered = results
     .map((r, i) => `Run ${i + 1}: ${JSON.stringify(r)}`)
     .join('\n\n')
@@ -143,6 +142,7 @@ export async function mergeAnalyses({ apiKey, model, results, foodImage }) {
     },
     body: JSON.stringify({
       model,
+      reasoning_effort: reasoningEffort,
       response_format: { type: 'json_object' },
       messages,
     }),

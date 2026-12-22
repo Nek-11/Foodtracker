@@ -1,15 +1,7 @@
 import { getSettings } from './storage.js'
 import * as claude from './claude.js'
 import * as openai from './openai.js'
-
-// Hardcoded models — edit here to change, no UI toggle needed
-const CLAUDE_MODEL  = 'claude-sonnet-4-6'
-const OPENAI_MODEL  = 'gpt-5-mini'
-const REASONING_EFFORT = 'low'
-
-// Claude extended thinking budget for "low" effort
-const CLAUDE_BUDGET_TOKENS = 1024
-const CLAUDE_MAX_TOKENS    = 5000
+import { CLAUDE_MODEL, OPENAI_MODEL, REASONING_EFFORT } from './models.js'
 
 /** Thrown when no API key is configured — pending data is preserved so user can retry. */
 export class NoApiKeyError extends Error {
@@ -75,12 +67,12 @@ async function runSingleReanalysis(provider, params) {
  * Merge multiple analysis results using a lightweight LLM call.
  * Falls back to results[0] if the merge call itself fails.
  */
-async function mergeResults(provider, apiKey, model, results, foodImage) {
+async function mergeResults(provider, { apiKey, model, reasoningEffort, foodImage }, results) {
   if (results.length === 1) return results[0]
   try {
     return provider === 'openai'
-      ? await openai.mergeAnalyses({ apiKey, model, results, foodImage })
-      : await claude.mergeAnalyses({ apiKey, model, results, foodImage })
+      ? await openai.mergeAnalyses({ apiKey, model, reasoningEffort, results, foodImage })
+      : await claude.mergeAnalyses({ apiKey, model, reasoningEffort, results, foodImage })
   } catch {
     // Merge failed — return first result as safe fallback
     return results[0]
@@ -97,8 +89,6 @@ export async function analyzeMeal({ foodImage, labelImage, note }) {
     apiKey: apiKey.trim(),
     model: provider === 'openai' ? OPENAI_MODEL : CLAUDE_MODEL,
     reasoningEffort: REASONING_EFFORT,
-    budgetTokens: CLAUDE_BUDGET_TOKENS,
-    maxTokens: CLAUDE_MAX_TOKENS,
     foodImage,
     labelImage,
     note: appendHabits(note, settings),
@@ -120,7 +110,7 @@ export async function analyzeMeal({ foodImage, labelImage, note }) {
     throw settled[0].reason
   }
 
-  return mergeResults(provider, params.apiKey, params.model, successful, foodImage)
+  return mergeResults(provider, params, successful)
 }
 
 export async function reanalyzeMeal({ foodImage, labelImage, note, previousAnalysis }) {
@@ -133,8 +123,6 @@ export async function reanalyzeMeal({ foodImage, labelImage, note, previousAnaly
     apiKey: apiKey.trim(),
     model: provider === 'openai' ? OPENAI_MODEL : CLAUDE_MODEL,
     reasoningEffort: REASONING_EFFORT,
-    budgetTokens: CLAUDE_BUDGET_TOKENS,
-    maxTokens: CLAUDE_MAX_TOKENS,
     foodImage,
     labelImage,
     note: appendHabits(note, settings),
@@ -156,5 +144,5 @@ export async function reanalyzeMeal({ foodImage, labelImage, note, previousAnaly
     throw settled[0].reason
   }
 
-  return mergeResults(provider, params.apiKey, params.model, successful, foodImage)
+  return mergeResults(provider, params, successful)
 }
