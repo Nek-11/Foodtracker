@@ -8,7 +8,7 @@ import { combineAnalyses, applyItemWeights, macroProgressColorStyle } from '../u
 import { friendlyError } from '../utils/errorMessages.js'
 import { ApiError } from '../utils/apiError.js'
 import { processMeal } from '../services/mealRunner.js'
-import { transcribeAudio } from '../services/speech.js'
+import { transcribeAudio, startListening } from '../services/speech.js'
 import Settings from '../components/Settings.jsx'
 import History from '../components/History.jsx'
 import LogScreen from '../components/LogScreen.jsx'
@@ -196,6 +196,52 @@ describe('Settings', () => {
     render(<Settings />)
     fireEvent.click(screen.getByText('Save Settings'))
     expect(getSettings()).toMatchObject({ theme: 'dark', excludedDays: ['2026-12-20'] })
+  })
+})
+
+describe('built-in dictation', () => {
+  let rec
+  beforeEach(() => {
+    vi.useFakeTimers()
+    window.webkitSpeechRecognition = class { constructor() { rec = this } start() {} stop() {} }
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue('fr-FR')
+  })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); delete window.webkitSpeechRecognition })
+
+  it("listens in the device's language", () => {
+    startListening(() => {}, () => {})
+    expect(rec.lang).toBe('fr-FR')
+  })
+
+  it('suggests the keyboard mic, once, when nothing was heard', () => {
+    const onError = vi.fn()
+    const stop = startListening(() => {}, onError)
+    stop()
+    vi.advanceTimersByTime(2000)
+    rec.onend()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toMatch(/keyboard/)
+  })
+
+  it('still reports a connection error after speech was heard', () => {
+    const onError = vi.fn()
+    startListening(() => {}, onError)
+    rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: 'une salade' }], { isFinal: true })] })
+    rec.onerror({ error: 'network' })
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/Network/))
+  })
+
+  it('stays quiet when speech was heard or the meal is being submitted', () => {
+    const onError = vi.fn()
+    let stop = startListening(() => {}, onError)
+    rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: 'une salade' }], { isFinal: true })] })
+    stop()
+    vi.advanceTimersByTime(2000)
+    stop = startListening(() => {}, onError)
+    stop(true)
+    rec.onend()
+    vi.advanceTimersByTime(2000)
+    expect(onError).not.toHaveBeenCalled()
   })
 })
 

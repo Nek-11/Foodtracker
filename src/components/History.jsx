@@ -505,6 +505,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
   const [editNote,          setEditNote]           = useState('')
   const [isNoteRecording,   setIsNoteRecording]    = useState(false)
   const [isNoteTranscribing,setIsNoteTranscribing] = useState(false)
+  const [noteError,         setNoteError]          = useState(null)
   const [editDateTime,      setEditDateTime]       = useState('')
   const [editWeights,       setEditWeights]        = useState([])
 
@@ -529,7 +530,9 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
             const blob = await stopFn()
             const text = await transcribeAudio(blob, _openaiKey)
             if (text) setEditNote(prev => (prev ? prev + ' ' : '') + text)
-          } catch { /* silent */ } finally {
+          } catch {
+            setNoteError('Transcription failed. Try again or type your note.')
+          } finally {
             setIsNoteTranscribing(false)
           }
         }
@@ -540,10 +543,11 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
       }
       return
     }
+    setNoteError(null)
     setIsNoteRecording(true)
     if (_useWhisper) {
       try {
-        const stopAndGetBlob = await startMediaRecording(() => setIsNoteRecording(false))
+        const stopAndGetBlob = await startMediaRecording(err => { setNoteError(err); setIsNoteRecording(false) })
         noteWhisperStopRef.current = stopAndGetBlob
       } catch { setIsNoteRecording(false) }
     } else {
@@ -553,7 +557,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
           if (isFinal) { accumulated += text + ' '; setEditNote(accumulated.trim()) }
           else { setEditNote((accumulated + text).trim()) }
         },
-        () => { setIsNoteRecording(false); noteStopListeningRef.current = null }
+        err => { setNoteError(err); setIsNoteRecording(false); noteStopListeningRef.current = null }
       )
       noteStopListeningRef.current = stop
       setTimeout(() => {
@@ -576,6 +580,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
     setEditName(meal.customName || analysis?.mealSummary || '')
     setEditTypes(meal.mealTypes || [])
     setEditNote(userNotes || '')
+    setNoteError(null)
     setEditDateTime(toLocalDateTimeInputValue(timestamp))
     setEditWeights((analysis?.items || []).map(i => fmt(i.estimatedWeightG) || ''))
     setIsEditing(true)
@@ -898,6 +903,7 @@ function MealCard({ meal, timeSlots, isExpanded, isDragging, onToggle, onDelete,
                     </button>
                   )}
                 </div>
+                {noteError && <p className="text-xs text-red-500 dark:text-red-400 mb-1">{noteError}</p>}
                 <textarea
                   value={editNote}
                   onChange={e => setEditNote(e.target.value)}

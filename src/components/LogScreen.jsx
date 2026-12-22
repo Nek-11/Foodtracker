@@ -233,7 +233,7 @@ export default function LogScreen({ refreshKey, onRefresh, onMealSubmitted }) {
 
     // Web Speech: note is already updated via callback; just stop and read ref.
     if (isRecording && !useWhisper && stopListeningRef.current) {
-      stopListeningRef.current()
+      stopListeningRef.current(true)
       stopListeningRef.current = null
       setIsRecording(false)
       // Give the browser a tick to flush the final transcription event
